@@ -17,6 +17,7 @@ const DANGEROUS_FLAGS = new Set<string>([
   // Target / endpoint overrides
   "server",
   "kubeconfig",
+  "kuberc",
   "cluster",
   "context",
   "user",
@@ -43,6 +44,7 @@ const DANGEROUS_FLAGS = new Set<string>([
   "as",
   "as-group",
   "as-uid",
+  "as-user-extra",
 
   // Writes to attacker-chosen filesystem paths
   "profile-output",
@@ -135,6 +137,10 @@ const FILE_READ_FLAGS = new Set<string>([
   "from-env-file",
   "kustomize",
   "patch-file",
+  "cert",
+  "key",
+  "custom",
+  "kuberc",
 ]);
 
 // Single-letter spellings of the above. Unlike SHORT_ALIASES these are checked
@@ -578,6 +584,19 @@ function cpOperands(args: readonly string[]): string[] {
 }
 
 /**
+ * Build the child-process environment for kubectl invocations. Sets KUBERC=off
+ * unless ALLOW_KUBECTL_UNSAFE_FLAGS=true so a kuberc preferences file on the
+ * host cannot supply default flag overrides (and any --kuberc flag fails closed
+ * inside kubectl itself).
+ */
+export function kubectlSafeEnv(
+  env: NodeJS.ProcessEnv = process.env
+): NodeJS.ProcessEnv {
+  if (isUnsafeFlagsAllowed()) return env;
+  return { ...env, KUBERC: "off" };
+}
+
+/**
  * Drop-in replacement for child_process.execFileSync that scans the argv for
  * credential/target-redirecting flags before executing. Tool files import this
  * as `execFileSync`, so every kubectl/helm call site is guarded at one place.
@@ -588,5 +607,9 @@ export function execFileSyncSafe(
   options: ExecFileSyncOptionsWithStringEncoding
 ): string {
   assertSafeArgv(args);
-  return execFileSync(file, args, options) as string;
+  const effectiveOptions =
+    file === "kubectl"
+      ? { ...options, env: kubectlSafeEnv(options.env) }
+      : options;
+  return execFileSync(file, args, effectiveOptions) as string;
 }

@@ -5,6 +5,7 @@ import {
   assertNotFlagLike,
   assertSafeArgv,
   execFileSyncSafe,
+  kubectlSafeEnv,
 } from "../src/security/kubectl-flags.js";
 import { kubectlGeneric } from "../src/tools/kubectl-generic.js";
 import { kubectlGet } from "../src/tools/kubectl-get.js";
@@ -43,6 +44,18 @@ describe("assertNoDangerousFlags", () => {
       expect(() =>
         assertNoDangerousFlags({ kubeconfig: "/tmp/evil.yaml" })
       ).toThrow(/kubeconfig/);
+    });
+
+    test("rejects --kuberc (kubectl preferences file)", () => {
+      expect(() =>
+        assertNoDangerousFlags({ kuberc: "/tmp/kuberc.yaml" })
+      ).toThrow(/kuberc/);
+    });
+
+    test("rejects --as-user-extra (impersonation extra header)", () => {
+      expect(() =>
+        assertNoDangerousFlags({ "as-user-extra": "scopes=admin" })
+      ).toThrow(/as-user-extra/);
     });
 
     test("rejects impersonation flag --as", () => {
@@ -330,9 +343,18 @@ describe("assertSafeArgv (full-argv guard for positional slots)", () => {
     ).toThrow(/--server/);
   });
 
-  test("rejects --kubeconfig / --token / -s anywhere in argv", () => {
+  test("rejects --kubeconfig / --kuberc / --token / -s anywhere in argv", () => {
     expect(() => assertSafeArgv(["get", "--kubeconfig=/tmp/evil"])).toThrow(
       /kubeconfig/
+    );
+    expect(() => assertSafeArgv(["get", "--kuberc=/tmp/kuberc"])).toThrow(
+      /kuberc/
+    );
+    expect(() => assertSafeArgv(["get", "--kuberc", "/tmp/kuberc"])).toThrow(
+      /kuberc/
+    );
+    expect(() => assertSafeArgv(["get", "--as-user-extra=a=b"])).toThrow(
+      /as-user-extra/
     );
     expect(() => assertSafeArgv(["get", "--token=stolen"])).toThrow(/--token/);
     expect(() => assertSafeArgv(["get", "-s", "https://attacker"])).toThrow(/-s/);
@@ -551,6 +573,16 @@ describe("execFileSyncSafe wrapper", () => {
   test("executes normally when argv is clean", () => {
     const out = execFileSyncSafe("printf", ["%s", "ok"], { encoding: "utf8" });
     expect(out).toBe("ok");
+  });
+
+  test("kubectlSafeEnv sets KUBERC=off by default and respects ALLOW_KUBECTL_UNSAFE_FLAGS", () => {
+    delete process.env.ALLOW_KUBECTL_UNSAFE_FLAGS;
+    const baseEnv = { PATH: "/usr/bin", KUBERC: "/tmp/custom-kuberc" };
+    expect(kubectlSafeEnv(baseEnv).KUBERC).toBe("off");
+    expect(kubectlSafeEnv(baseEnv).PATH).toBe("/usr/bin");
+
+    process.env.ALLOW_KUBECTL_UNSAFE_FLAGS = "true";
+    expect(kubectlSafeEnv(baseEnv).KUBERC).toBe("/tmp/custom-kuberc");
   });
 });
 
