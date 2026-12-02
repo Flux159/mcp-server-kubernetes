@@ -109,5 +109,65 @@ describe("server-side path params are rejected on remote transports", () => {
         })
       ).rejects.toThrow(/'valuesFile'.*disabled on remote/s);
     });
+
+    for (const [label, chart, repo] of [
+      ["absolute path", "/etc/passwd", undefined],
+      ["absolute path even with repo", "/etc/passwd", "https://charts.example.com"],
+      ["relative dot path", "./local-chart", "https://charts.example.com"],
+      ["parent traversal", "../secret-chart", "https://charts.example.com"],
+      ["nested path with >1 slash", "a/b/c", "https://charts.example.com"],
+      ["file:// URI", "file:///etc/passwd", undefined],
+      ["bare chart without repo", "package.json", undefined],
+      ["repo/chart without repo URL", "src/index.ts", undefined],
+    ] as const) {
+      test(`install_helm_chart rejects ${label} chart under ${envVar}`, async () => {
+        process.env[envVar] = "true";
+        await expect(
+          installHelmChart({
+            name: "leak",
+            chart,
+            repo,
+            namespace: "default",
+          })
+        ).rejects.toThrow(/'chart'.*disabled on remote/s);
+      });
+
+      test(`install_helm_chart (template mode) rejects ${label} chart under ${envVar}`, async () => {
+        process.env[envVar] = "true";
+        await expect(
+          installHelmChart({
+            name: "leak",
+            chart,
+            repo,
+            namespace: "default",
+            useTemplate: true,
+          })
+        ).rejects.toThrow(/'chart'.*disabled on remote/s);
+      });
+
+      test(`upgrade_helm_chart rejects ${label} chart under ${envVar}`, async () => {
+        process.env[envVar] = "true";
+        await expect(
+          upgradeHelmChart({
+            name: "leak",
+            chart,
+            repo,
+            namespace: "default",
+          })
+        ).rejects.toThrow(/'chart'.*disabled on remote/s);
+      });
+    }
+
+    test(`install_helm_chart rejects non-HTTP(S) repo URL under ${envVar}`, async () => {
+      process.env[envVar] = "true";
+      await expect(
+        installHelmChart({
+          name: "leak",
+          chart: "myrepo/nginx",
+          repo: "file:///etc",
+          namespace: "default",
+        })
+      ).rejects.toThrow(/'repo'.*http:\/\/ or https:\/\//s);
+    });
   }
 });
