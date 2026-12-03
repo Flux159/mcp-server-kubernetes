@@ -5,6 +5,9 @@
  * Supports local chart paths, remote repositories, and custom values.
  */
 
+import { mkdtempSync, rmSync } from "fs";
+import os from "os";
+import path from "path";
 import { McpError, ErrorCode } from "@modelcontextprotocol/sdk/types.js";
 import {
   assertNotFlagLike,
@@ -51,7 +54,8 @@ export const installHelmChartSchema = {
       },
       chart: {
         type: "string",
-        description: "Chart name (e.g., 'nginx') or path to chart directory",
+        description:
+          "Chart name (e.g., 'bitnami/nginx'), OCI/HTTP(S) chart URL, or path to a local chart directory. Local filesystem paths are disabled on remote (SSE/Streamable HTTP) transports; specify a remote 'repo' URL or an oci:// / https:// chart reference instead.",
       },
       namespace: namespaceParameter,
       context: contextParameter,
@@ -155,23 +159,70 @@ export const uninstallHelmChartSchema = {
   },
 };
 
+// Resolve any relative entries in a KUBECONFIG path list against the current
+// working directory so changing cwd for a child process does not break them.
+const resolveKubeconfigEnv = (kubeconfig?: string): string | undefined => {
+  if (!kubeconfig) return kubeconfig;
+  return kubeconfig
+    .split(path.delimiter)
+    .map((entry) => (entry ? path.resolve(entry) : entry))
+    .join(path.delimiter);
+};
+
 /**
  * Execute a command using child_process.execFileSync with proper error handling.
+ * On remote transports, helm chart-loading commands run inside a fresh empty
+ * temporary directory so Helm's LocateChart cannot resolve a relative chart
+ * reference against files in the server's working directory.
  * @param command - The command to execute
  * @param args - Array of command arguments
  * @returns The command output as a string
  * @throws Error if command execution fails
  */
 const executeCommand = (command: string, args: string[]): string => {
+  const isolateCwd =
+    isRemoteTransport() &&
+    command === "helm" &&
+    (args[0] === "install" || args[0] === "upgrade" || args[0] === "template");
+
+  let tempCwd: string | null = null;
   try {
-    return execFileSyncSafe(command, args, {
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      KUBECONFIG: isolateCwd
+        ? resolveKubeconfigEnv(process.env.KUBECONFIG)
+        : process.env.KUBECONFIG,
+    };
+
+    const options: {
+      encoding: "utf8";
+      timeout: number;
+      maxBuffer: number;
+      env: NodeJS.ProcessEnv;
+      cwd?: string;
+    } = {
       encoding: "utf8",
       timeout: 300000, // 5 minutes timeout
       maxBuffer: getSpawnMaxBuffer(),
-      env: { ...process.env, KUBECONFIG: process.env.KUBECONFIG },
-    });
+      env,
+    };
+
+    if (isolateCwd) {
+      tempCwd = mkdtempSync(path.join(os.tmpdir(), "mcp-k8s-helm-"));
+      options.cwd = tempCwd;
+    }
+
+    return execFileSyncSafe(command, args, options);
   } catch (error: any) {
     throw new Error(`${command} command failed: ${error.message}`);
+  } finally {
+    if (tempCwd) {
+      try {
+        rmSync(tempCwd, { recursive: true, force: true });
+      } catch {
+        // Best-effort cleanup of empty temp directory
+      }
+    }
   }
 };
 
@@ -186,6 +237,43 @@ const rejectValuesFileOnRemoteTransport = (valuesFile?: string): void => {
     throw new McpError(
       ErrorCode.InvalidRequest,
       "The 'valuesFile' parameter reads a file from the MCP server's filesystem and is disabled on remote (SSE/Streamable HTTP) transports. Pass the values inline via 'values' instead."
+    );
+  }
+};
+
+const REMOTE_CHART_URI_RE = /^(oci|https?):\/\//i;
+const REMOTE_REPO_URI_RE = /^https?:\/\//i;
+// A non-URI chart reference on a remote transport must be a simple chart name
+// ("nginx") or "repo/chart" pair ("bitnami/nginx") with no path traversal.
+const REMOTE_CHART_REF_RE =
+  /^[A-Za-z0-9][A-Za-z0-9._-]*(\/[A-Za-z0-9][A-Za-z0-9._-]*)?$/;
+
+// Reject server-local chart and repository references on remote transports.
+// Helm resolves positional chart operands against the local filesystem when
+// given a path (or even a bare relative name without a remote URI), so remote
+// clients must use an oci:// / http(s):// chart URI or pair a simple chart
+// reference with an http(s):// repository URL.
+const rejectLocalChartOnRemoteTransport = (
+  chart: string,
+  repo?: string
+): void => {
+  if (!isRemoteTransport()) return;
+
+  if (repo && !REMOTE_REPO_URI_RE.test(repo)) {
+    throw new McpError(
+      ErrorCode.InvalidRequest,
+      "The 'repo' parameter must be an http:// or https:// URL on remote (SSE/Streamable HTTP) transports."
+    );
+  }
+
+  if (REMOTE_CHART_URI_RE.test(chart)) {
+    return;
+  }
+
+  if (!repo || !REMOTE_CHART_REF_RE.test(chart) || chart.includes("..")) {
+    throw new McpError(
+      ErrorCode.InvalidRequest,
+      "Local filesystem paths in 'chart' are disabled on remote (SSE/Streamable HTTP) transports. Specify a remote 'repo' URL with a chart name (e.g. 'bitnami/nginx'), or pass an oci:// / https:// chart reference."
     );
   }
 };
@@ -353,6 +441,7 @@ export async function installHelmChart(
 ): Promise<{ content: { type: string; text: string }[] }> {
   rejectValuesFileOnRemoteTransport(params.valuesFile);
   assertOperandsNotFlagLike(params);
+  rejectLocalChartOnRemoteTransport(params.chart, params.repo);
 
   // Use template mode if requested
   if (params.useTemplate) {
@@ -437,6 +526,7 @@ export async function upgradeHelmChart(
 ): Promise<{ content: { type: string; text: string }[] }> {
   rejectValuesFileOnRemoteTransport(params.valuesFile);
   assertOperandsNotFlagLike(params);
+  rejectLocalChartOnRemoteTransport(params.chart, params.repo);
 
   try {
     // Add repository if provided
