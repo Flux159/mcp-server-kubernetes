@@ -224,8 +224,11 @@ const server = new Server(
   }
 );
 
-// Resources handlers
-const resourceHandlers = getResourceHandlers(k8sManager);
+// Resources handlers — gate on kubectl_get so ALLOWED_TOOLS restrictions that
+// exclude cluster reads apply to MCP resources as well as tools.
+const resourceHandlers = getResourceHandlers(k8sManager, {
+  isAllowed: () => isToolAllowed("kubectl_get"),
+});
 server.setRequestHandler(
   ListResourcesRequestSchema,
   resourceHandlers.listResources

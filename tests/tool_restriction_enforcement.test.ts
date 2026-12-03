@@ -128,4 +128,41 @@ describe("tool restriction enforcement (tools/call layer)", () => {
       connectWithEnv({ ALLOWED_TOOLS: "kubectl_get,kubectl_gett" })
     ).rejects.toThrow();
   }, 30000);
+
+  test("ALLOWED_TOOLS without kubectl_get hides and blocks MCP resources", async () => {
+    const c = await connectWithEnv({ ALLOWED_TOOLS: "ping" });
+
+    const listed = (await c.request(
+      { method: "resources/list", params: {} },
+      // @ts-ignore - minimal schema
+      z.any()
+    )) as { resources: Array<{ uri: string }> };
+    expect(listed.resources).toEqual([]);
+
+    for (const uri of [
+      "k8s://default/pods",
+      "k8s://kube-system/pods",
+      "k8s://namespaces",
+      "k8s://nodes",
+    ]) {
+      await expect(
+        c.request(
+          { method: "resources/read", params: { uri } },
+          // @ts-ignore - minimal schema
+          z.any()
+        )
+      ).rejects.toThrow(/not allowed/i);
+    }
+  }, 30000);
+
+  test("ALLOWED_TOOLS including kubectl_get still lists MCP resources", async () => {
+    const c = await connectWithEnv({ ALLOWED_TOOLS: "kubectl_get,ping" });
+
+    const listed = (await c.request(
+      { method: "resources/list", params: {} },
+      // @ts-ignore - minimal schema
+      z.any()
+    )) as { resources: Array<{ uri: string }> };
+    expect(listed.resources.length).toBeGreaterThan(0);
+  }, 30000);
 });
