@@ -12,6 +12,10 @@ import {
   assertNoRemoteFileReads,
   assertNotFlagLike,
 } from "../security/kubectl-flags.js";
+import {
+  assertMaskSafeSecretOutputFormat,
+  maskKubectlGenericOutput,
+} from "../utils/secret-masking.js";
 
 export const kubectlGenericSchema = {
   name: "kubectl_generic",
@@ -163,6 +167,10 @@ export async function kubectlGeneric(
     // "cp <path> ..."), which none of the flag scans above can see.
     assertAllowedGenericCommand(cmdArgs);
 
+    // When MASK_SECRETS is active, refuse custom/template output formats on
+    // `get secret(s)` that emit unstructured text we cannot mask.
+    assertMaskSafeSecretOutputFormat(cmdArgs);
+
     // Execute the command
     try {
       console.error(`Executing: kubectl ${cmdArgs.join(" ")}`);
@@ -172,11 +180,13 @@ export async function kubectlGeneric(
         env: { ...process.env, KUBECONFIG: process.env.KUBECONFIG },
       });
 
+      const processedResult = maskKubectlGenericOutput(cmdArgs, result);
+
       return {
         content: [
           {
             type: "text",
-            text: result,
+            text: processedResult,
           },
         ],
       };

@@ -9,6 +9,11 @@ import {
   namespaceParameter,
   contextParameter,
 } from "../models/common-parameters.js";
+import {
+  isSecretMaskingEnabled,
+  maskDescribeSecretsOutput,
+  resourceReferencesSecret,
+} from "../utils/secret-masking.js";
 
 export const kubectlDescribeSchema = {
   name: "kubectl_describe",
@@ -87,11 +92,16 @@ export async function kubectlDescribe(
         env: { ...process.env, KUBECONFIG: process.env.KUBECONFIG },
       });
 
+      const processedResult =
+        isSecretMaskingEnabled() && resourceReferencesSecret(resourceType)
+          ? maskDescribeSecretsOutput(result)
+          : result;
+
       return {
         content: [
           {
             type: "text",
-            text: result,
+            text: processedResult,
           },
         ],
       };
