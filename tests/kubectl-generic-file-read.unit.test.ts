@@ -66,6 +66,10 @@ describe("assertNoRemoteFileReads", () => {
       ["--from-env-file", ["--from-env-file=/proc/self/environ"]],
       ["--kustomize", ["--kustomize=/etc"]],
       ["--patch-file", ["--patch-file=/etc/passwd"]],
+      ["--cert", ["--cert=/etc/kubernetes/pki/apiserver.crt"]],
+      ["--key", ["--key=/etc/kubernetes/pki/apiserver.key"]],
+      ["--custom", ["--custom=/etc/passwd"]],
+      ["--kuberc", ["--kuberc=/etc/passwd"]],
       ["short split", ["-f", "/etc/passwd"]],
       ["short attached", ["-f/etc/passwd"]],
       ["short clustered", ["-Rf/etc/passwd"]],
@@ -137,6 +141,52 @@ describe("kubectl_generic rejects server-side file reads on remote transports", 
           resourceType: "configmap",
           name: "leak",
           flags: { "from-file": "leak=/etc/passwd", "dry-run": "client" },
+        })
+      ).rejects.toThrow(/reads a file from the MCP server's own filesystem/);
+    });
+
+    test(`rejects --cert / --key passed through args under ${envVar}`, async () => {
+      process.env[envVar] = "true";
+      await expect(
+        kubectlGeneric(manager, {
+          command: "create",
+          subCommand: "secret",
+          resourceType: "tls",
+          name: "my-tls",
+          args: [
+            "--cert=/etc/ssl/cert.pem",
+            "--key=/etc/ssl/key.pem",
+            "--dry-run=client",
+          ],
+          outputFormat: "yaml",
+        })
+      ).rejects.toThrow(/reads a file from the MCP server's own filesystem/);
+    });
+
+    test(`rejects --cert / --key passed through flags object under ${envVar}`, async () => {
+      process.env[envVar] = "true";
+      await expect(
+        kubectlGeneric(manager, {
+          command: "create",
+          subCommand: "secret",
+          resourceType: "tls",
+          name: "my-tls",
+          flags: {
+            cert: "/etc/ssl/cert.pem",
+            key: "/etc/ssl/key.pem",
+            "dry-run": "client",
+          },
+        })
+      ).rejects.toThrow(/reads a file from the MCP server's own filesystem/);
+    });
+
+    test(`rejects --custom passed through args under ${envVar}`, async () => {
+      process.env[envVar] = "true";
+      await expect(
+        kubectlGeneric(manager, {
+          command: "debug",
+          name: "my-pod",
+          args: ["--custom=/etc/passwd"],
         })
       ).rejects.toThrow(/reads a file from the MCP server's own filesystem/);
     });
