@@ -45,6 +45,7 @@ export function isSecretMaskingEnabled(): boolean {
  *   - comma-separated:  "secret,configmap"
  */
 export function resourceReferencesSecret(resourceType: string): boolean {
+  if (typeof resourceType !== "string") return false;
   return resourceType
     .split(",")
     .map((part) => {
@@ -86,6 +87,7 @@ export function argvReferencesSecret(args: readonly string[]): boolean {
   let afterSeparator = false;
   for (let i = 1; i < args.length; i++) {
     const tok = args[i];
+    if (typeof tok !== "string") continue;
     if (!afterSeparator && tok === "--") {
       afterSeparator = true;
       continue;
@@ -115,6 +117,7 @@ export function extractKubectlOutputFormat(
 
   for (let i = 0; i < args.length; i++) {
     const tok = args[i];
+    if (typeof tok !== "string") continue;
     if (tok === "--") break;
     if (!tok.startsWith("-")) continue;
 
@@ -126,7 +129,7 @@ export function extractKubectlOutputFormat(
       if (name === "output") {
         if (eq !== -1) {
           format = tok.slice(eq + 1);
-        } else if (i + 1 < args.length) {
+        } else if (i + 1 < args.length && typeof args[i + 1] === "string") {
           format = args[i + 1];
           i++;
         }
@@ -142,7 +145,7 @@ export function extractKubectlOutputFormat(
         if (rest.startsWith("=")) rest = rest.slice(1);
         if (rest !== "") {
           format = rest;
-        } else if (i + 1 < args.length) {
+        } else if (i + 1 < args.length && typeof args[i + 1] === "string") {
           format = args[i + 1];
           i++;
         }
@@ -166,7 +169,7 @@ export function assertMaskSafeSecretOutputFormat(
   args: readonly string[]
 ): void {
   if (!isSecretMaskingEnabled()) return;
-  const verb = args[0]?.toLowerCase();
+  const verb = typeof args[0] === "string" ? args[0].toLowerCase() : "";
   if (verb !== "get" || !argvReferencesSecret(args)) return;
 
   const format = extractKubectlOutputFormat(args);
