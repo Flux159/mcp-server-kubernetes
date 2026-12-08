@@ -16,14 +16,12 @@ metadata:
     {{- end }}
   {{- end }}
 rules:
+{{- $rules := .Values.rbac.rules }}
 {{- if .Values.rbac.useLegacyRules }}
-{{- with .Values.rbac.legacyRules }}
-  {{- toYaml . | nindent 2 }}
+{{- $rules = .Values.rbac.legacyRules }}
 {{- end }}
-{{- else }}
-{{- with .Values.rbac.rules }}
+{{- with include "mcp-server-kubernetes.rbacRules" (dict "rules" $rules "security" .Values.security) | fromYamlArray }}
   {{- toYaml . | nindent 2 }}
-{{- end }}
 {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
