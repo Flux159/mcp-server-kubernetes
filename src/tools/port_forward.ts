@@ -99,11 +99,8 @@ export async function startPortForward(
   // make kubectl parse the whole operand as a flag.
   assertNotFlagLike(input.resourceType, "resourceType");
 
-  const args = ["port-forward"];
-  const namespace = input.namespace || process.env.K8S_NAMESPACE?.trim();
-  if (namespace) {
-    args.push("-n", namespace);
-  }
+  const namespace = input.namespace || getDefaultNamespace();
+  const args = ["port-forward", "-n", namespace];
   args.push(`${input.resourceType}/${input.resourceName}`);
   args.push(`${input.localPort}:${input.targetPort}`);
 
@@ -126,7 +123,7 @@ export async function startPortForward(
       },
       resourceType: input.resourceType,
       name: input.resourceName,
-      namespace: input.namespace || getDefaultNamespace(),
+      namespace,
       ports: [{ local: input.localPort, remote: input.targetPort }],
     });
     return {

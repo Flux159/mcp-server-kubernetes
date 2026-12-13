@@ -1,4 +1,4 @@
-import { getDefaultNamespace } from "../config/default-namespace.js";
+import { configuredDefaultNamespace } from "../config/default-namespace.js";
 
 export const contextParameter = {
   type: "string" as const,
@@ -8,8 +8,13 @@ export const contextParameter = {
 
 export const namespaceParameter = {
   type: "string" as const,
-  description: "Kubernetes namespace",
-  default: getDefaultNamespace(),
+  description:
+    'Kubernetes namespace (optional - defaults to $K8S_NAMESPACE if set, otherwise "default")',
+  // A getter, so the advertised default is read from the environment when the
+  // schema is listed, like the fallback the tools apply on each call.
+  get default(): string {
+    return configuredDefaultNamespace();
+  },
 };
 
 export const dryRunParameter = {
