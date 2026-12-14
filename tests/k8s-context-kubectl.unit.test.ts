@@ -1,16 +1,28 @@
-import { expect, describe, test, beforeEach, afterEach } from "vitest";
+import { expect, describe, test, vi, beforeEach, afterEach } from "vitest";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
-import * as k8s from "@kubernetes/client-node";
+import { execFileSync } from "child_process";
 import { KubernetesManager } from "../src/utils/kubernetes-manager.js";
+import { execFileSyncSafe } from "../src/security/kubectl-flags.js";
+import { kubectlContext } from "../src/tools/kubectl-context.js";
+import {
+  getDefaultKubeContext,
+  setDefaultKubeContext,
+  withDefaultKubeContext,
+} from "../src/utils/kube-context.js";
 
 /**
  * K8S_CONTEXT switches the context of the in-process client, but most tools
  * run kubectl or helm, which read the kubeconfig files on their own. The
- * override has to show up in the KUBECONFIG those child processes get,
- * otherwise they act on the file's current-context instead.
+ * context is passed to them as --context / --kube-context, so they act on the
+ * same context without changing which kubeconfig file kubectl writes to.
  */
+
+vi.mock("child_process", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("child_process")>()),
+  execFileSync: vi.fn(),
+}));
 
 const twoContexts = `apiVersion: v1
 kind: Config
@@ -37,28 +49,65 @@ contexts:
 current-context: dev
 `;
 
-// Resolve the context the way kubectl does: the first file in the list that
-// sets current-context wins.
-function kubectlCurrentContext(): string {
-  for (const file of process.env.KUBECONFIG!.split(path.delimiter)) {
-    if (!fs.existsSync(file)) {
-      continue;
-    }
-    const kc = new k8s.KubeConfig();
-    kc.loadFromFile(file);
-    if (kc.getCurrentContext()) {
-      return kc.getCurrentContext();
-    }
-  }
-  return "";
-}
+describe("withDefaultKubeContext", () => {
+  afterEach(() => setDefaultKubeContext(undefined));
+
+  test("leaves args alone without a default context", () => {
+    expect(withDefaultKubeContext("kubectl", ["get", "pods"])).toEqual([
+      "get",
+      "pods",
+    ]);
+  });
+
+  test("adds --context for kubectl and --kube-context for helm", () => {
+    setDefaultKubeContext("production");
+    expect(withDefaultKubeContext("kubectl", ["get", "pods"])).toEqual([
+      "get",
+      "pods",
+      "--context=production",
+    ]);
+    expect(withDefaultKubeContext("helm", ["list", "-n", "x"])).toEqual([
+      "list",
+      "-n",
+      "x",
+      "--kube-context=production",
+    ]);
+  });
+
+  test("puts the flag before a -- separator", () => {
+    setDefaultKubeContext("production");
+    expect(
+      withDefaultKubeContext("kubectl", ["exec", "pod", "--", "ls", "-l"])
+    ).toEqual(["exec", "pod", "--context=production", "--", "ls", "-l"]);
+  });
+
+  test("keeps a context chosen by the caller", () => {
+    setDefaultKubeContext("production");
+    expect(
+      withDefaultKubeContext("kubectl", ["get", "pods", "--context", "dev"])
+    ).toEqual(["get", "pods", "--context", "dev"]);
+    expect(
+      withDefaultKubeContext("helm", ["list", "--kube-context=dev"])
+    ).toEqual(["list", "--kube-context=dev"]);
+  });
+
+  test("leaves kubectl config and other commands alone", () => {
+    setDefaultKubeContext("production");
+    expect(
+      withDefaultKubeContext("kubectl", ["config", "set-context", "new"])
+    ).toEqual(["config", "set-context", "new"]);
+    expect(withDefaultKubeContext("ls", ["-l"])).toEqual(["-l"]);
+  });
+});
 
 describe("K8S_CONTEXT reaches kubectl and helm", () => {
   const originalEnv = process.env;
+  const mockedExecFileSync = vi.mocked(execFileSync);
   let dir: string;
   let kubeconfigPath: string;
 
   beforeEach(() => {
+    vi.clearAllMocks();
     process.env = { ...originalEnv };
     for (const key of [
       "KUBECONFIG",
@@ -80,6 +129,7 @@ describe("K8S_CONTEXT reaches kubectl and helm", () => {
 
   afterEach(() => {
     process.env = originalEnv;
+    setDefaultKubeContext(undefined);
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
@@ -90,11 +140,17 @@ describe("K8S_CONTEXT reaches kubectl and helm", () => {
     const manager = new KubernetesManager();
 
     expect(manager.getKubeConfig().getCurrentContext()).toBe("production");
-    expect(kubectlCurrentContext()).toBe("production");
-    expect(process.env.KUBECONFIG!.split(path.delimiter).slice(1)).toEqual([
-      kubeconfigPath,
-    ]);
+    expect(getDefaultKubeContext()).toBe("production");
+    expect(process.env.KUBECONFIG).toBe(kubeconfigPath);
     expect(fs.readFileSync(kubeconfigPath, "utf8")).toBe(twoContexts);
+
+    mockedExecFileSync.mockReturnValue("");
+    execFileSyncSafe("kubectl", ["get", "pods"], { encoding: "utf8" });
+    expect(mockedExecFileSync).toHaveBeenLastCalledWith(
+      "kubectl",
+      ["get", "pods", "--context=production"],
+      expect.objectContaining({ encoding: "utf8" })
+    );
   });
 
   test("with KUBECONFIG_PATH", () => {
@@ -103,7 +159,7 @@ describe("K8S_CONTEXT reaches kubectl and helm", () => {
 
     new KubernetesManager();
 
-    expect(kubectlCurrentContext()).toBe("production");
+    expect(getDefaultKubeContext()).toBe("production");
   });
 
   test("with KUBECONFIG_YAML", () => {
@@ -112,24 +168,50 @@ describe("K8S_CONTEXT reaches kubectl and helm", () => {
 
     new KubernetesManager();
 
-    expect(kubectlCurrentContext()).toBe("production");
+    expect(getDefaultKubeContext()).toBe("production");
   });
 
-  test("without K8S_CONTEXT the file's context is kept", () => {
+  test("without K8S_CONTEXT no context is added", () => {
     process.env.KUBECONFIG = kubeconfigPath;
 
     new KubernetesManager();
 
-    expect(process.env.KUBECONFIG).toBe(kubeconfigPath);
-    expect(kubectlCurrentContext()).toBe("dev");
+    expect(getDefaultKubeContext()).toBeUndefined();
   });
 
-  test("an unknown K8S_CONTEXT leaves KUBECONFIG alone", () => {
+  test("an unknown K8S_CONTEXT adds no context", () => {
     process.env.KUBECONFIG = kubeconfigPath;
     process.env.K8S_CONTEXT = "missing";
 
     new KubernetesManager();
 
-    expect(process.env.KUBECONFIG).toBe(kubeconfigPath);
+    expect(getDefaultKubeContext()).toBeUndefined();
+  });
+
+  test("kubectl_context set moves kubectl, helm and the client together", async () => {
+    process.env.KUBECONFIG = kubeconfigPath;
+    process.env.K8S_CONTEXT = "production";
+    const manager = new KubernetesManager();
+
+    mockedExecFileSync.mockImplementation(((_file: string, args: string[]) =>
+      args[1] === "get-contexts" ? "dev\nproduction\n" : "") as any);
+
+    await kubectlContext(manager, { operation: "set", name: "dev" });
+
+    // use-context runs without --context, against the user's kubeconfig.
+    expect(mockedExecFileSync).toHaveBeenLastCalledWith(
+      "kubectl",
+      ["config", "use-context", "dev"],
+      expect.objectContaining({
+        env: expect.objectContaining({ KUBECONFIG: kubeconfigPath }),
+      })
+    );
+    expect(getDefaultKubeContext()).toBe("dev");
+    expect(manager.getKubeConfig().getCurrentContext()).toBe("dev");
+
+    const current = await kubectlContext(manager, { operation: "get" });
+    expect(JSON.parse(current.content[0].text)).toEqual({
+      currentContext: "dev",
+    });
   });
 });

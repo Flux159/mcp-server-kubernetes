@@ -4,6 +4,7 @@ import {
   type ExecFileSyncOptionsWithStringEncoding,
 } from "child_process";
 import { isRemoteTransport } from "./transport.js";
+import { withDefaultKubeContext } from "../utils/kube-context.js";
 
 // Flags that would let a caller redirect kubectl to a different API server,
 // substitute credentials, or impersonate another identity. Allowing any of
@@ -685,5 +686,9 @@ export function execFileSyncSafe(
     file === "kubectl"
       ? { ...options, env: kubectlSafeEnv(options.env) }
       : options;
-  return execFileSync(file, args, effectiveOptions) as string;
+  return execFileSync(
+    file,
+    withDefaultKubeContext(file, args),
+    effectiveOptions
+  ) as string;
 }
