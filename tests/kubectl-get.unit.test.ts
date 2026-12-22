@@ -81,3 +81,74 @@ describe("kubectl_get tool custom output", () => {
     }
   });
 });
+
+describe("kubectl_get status of workloads in a list", () => {
+  const mockedExecFileSync = vi.mocked(execFileSync);
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  async function statusOf(item: Record<string, unknown>): Promise<string> {
+    mockedExecFileSync.mockReturnValue(
+      JSON.stringify({ apiVersion: "v1", kind: "List", items: [item] })
+    );
+    const result = await kubectlGet(mockK8sManager, {
+      resourceType: `${item.kind}s`,
+      namespace: "shop",
+    });
+    return JSON.parse(result.content[0].text as string).items[0].status;
+  }
+
+  // Regression: the API server omits readyReplicas when it is 0, and such a
+  // workload was listed as "Active".
+  test.each(["Deployment", "ReplicaSet", "StatefulSet", "ReplicationController"])(
+    "%s without a ready pod is 0/3 ready",
+    async (kind) => {
+      expect(
+        await statusOf({
+          kind,
+          metadata: { name: "web" },
+          spec: { replicas: 3 },
+          status: { replicas: 3, unavailableReplicas: 3 },
+        })
+      ).toBe("0/3 ready");
+    }
+  );
+
+  test("counts the wanted replicas when no pod could be created", async () => {
+    expect(
+      await statusOf({
+        kind: "Deployment",
+        metadata: { name: "web" },
+        spec: { replicas: 3 },
+        status: { observedGeneration: 1 },
+      })
+    ).toBe("0/3 ready");
+  });
+
+  test("keeps the ready count of a healthy deployment", async () => {
+    expect(
+      await statusOf({
+        kind: "Deployment",
+        metadata: { name: "web" },
+        spec: { replicas: 3 },
+        status: { replicas: 3, readyReplicas: 3 },
+      })
+    ).toBe("3/3 ready");
+  });
+
+  test.each([
+    [0, "0/2 ready"],
+    [2, "2/2 ready"],
+  ])("DaemonSet with %i ready pods is %s", async (numberReady, expected) => {
+    expect(
+      await statusOf({
+        kind: "DaemonSet",
+        metadata: { name: "agent" },
+        spec: {},
+        status: { desiredNumberScheduled: 2, numberReady },
+      })
+    ).toBe(expected);
+  });
+});
