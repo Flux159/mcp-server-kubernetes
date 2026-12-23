@@ -407,6 +407,17 @@ function getResourceStatus(resource: any, resourceType?: string): string {
     }
   }
 
+  // Job status, as `kubectl get jobs` shows it. Other API groups have a Job kind too.
+  if (resource.kind === "Job" && resource.apiVersion?.startsWith("batch/")) {
+    const has = (type: string) =>
+      resource.status?.conditions?.some(
+        (c: any) => c.type === type && c.status === "True"
+      );
+    if (has("Complete")) return "Complete";
+    if (has("Failed")) return "Failed";
+    return "Running";
+  }
+
   // Job/CronJob status
   if (resource.status?.succeeded !== undefined) {
     return resource.status.succeeded ? "Completed" : "Running";
