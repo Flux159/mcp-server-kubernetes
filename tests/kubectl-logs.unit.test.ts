@@ -321,6 +321,31 @@ describe("kubectl_logs tool", () => {
     });
   });
 
+  test("cronjob path reports a failed pod lookup next to the other jobs", async () => {
+    mockedExecFileSync.mockImplementation((_file: any, args: any) => {
+      const argv: string[] = args;
+      if (argv.includes("jobs")) return ownedJobs("backup-1", "backup-2");
+      if (argv.includes("--selector=job-name=backup-1")) {
+        throw new Error("Error from server (Forbidden): pods is forbidden");
+      }
+      if (argv.includes("pods")) return "backup-2-pod";
+      return PLAIN_LOG;
+    });
+
+    const result = await kubectlLogs(mockK8sManager, {
+      resourceType: "cronjob",
+      name: "backup",
+      namespace: "ops",
+    });
+
+    const data = JSON.parse(result.content[0].text);
+    expect(data.jobs["backup-1"]).toMatchObject({
+      status: "general_error",
+      original_error: "Error from server (Forbidden): pods is forbidden",
+    });
+    expect(data.jobs["backup-2"]).toEqual({ "backup-2-pod": PLAIN_LOG });
+  });
+
   test("cronjob path looks up the jobs in the requested context", async () => {
     mockedExecFileSync.mockImplementation((_file: any, args: any) => {
       const argv: string[] = args;
