@@ -51,7 +51,32 @@ describe("kubectl_get status of jobs in a list", () => {
       { active: 1, conditions: [condition("Failed", "False")] },
       "Running",
     ],
+    ["a suspended job", { conditions: [condition("Suspended")] }, "Suspended"],
+    [
+      "a resumed job",
+      { active: 1, conditions: [condition("Suspended", "False")] },
+      "Running",
+    ],
+    [
+      "a job about to fail",
+      { conditions: [condition("FailureTarget")] },
+      "FailureTarget",
+    ],
+    [
+      "a job about to complete",
+      { conditions: [condition("SuccessCriteriaMet")] },
+      "SuccessCriteriaMet",
+    ],
   ])("%s", async (_case, status, expected) => {
     expect(await statusOf({ status })).toBe(expected);
+  });
+
+  test("a job being deleted is Terminating", async () => {
+    expect(
+      await statusOf({
+        metadata: { name: "backup", deletionTimestamp: "2026-01-01T00:00:00Z" },
+        status: { active: 1 },
+      })
+    ).toBe("Terminating");
   });
 });

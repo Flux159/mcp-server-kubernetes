@@ -415,7 +415,11 @@ function getResourceStatus(resource: any, resourceType?: string): string {
       );
     if (has("Complete")) return "Complete";
     if (has("Failed")) return "Failed";
-    return "Running";
+    if (resource.metadata?.deletionTimestamp) return "Terminating";
+    return (
+      ["Suspended", "FailureTarget", "SuccessCriteriaMet"].find(has) ??
+      "Running"
+    );
   }
 
   // Job/CronJob status
