@@ -289,6 +289,38 @@ describe("kubectl_logs tool", () => {
     expect(allArgs().some((argv) => argv.includes("logs"))).toBe(false);
   });
 
+  const ownedJobs = (...names: string[]) =>
+    JSON.stringify({
+      items: names.map((name) => ({
+        metadata: {
+          name,
+          ownerReferences: [{ kind: "CronJob", name: "backup" }],
+        },
+      })),
+    });
+
+  test("cronjob path keeps a job that has no pods", async () => {
+    mockedExecFileSync.mockImplementation((_file: any, args: any) => {
+      const argv: string[] = args;
+      if (argv.includes("jobs")) return ownedJobs("backup-1");
+      return "";
+    });
+
+    const result = await kubectlLogs(mockK8sManager, {
+      resourceType: "cronjob",
+      name: "backup",
+      namespace: "ops",
+    });
+
+    const data = JSON.parse(result.content[0].text);
+    expect(data.jobs).toEqual({
+      "backup-1": {
+        message:
+          'No pods found with label selector "job-name=backup-1" in namespace ops',
+      },
+    });
+  });
+
   test("cronjob path looks up the jobs in the requested context", async () => {
     mockedExecFileSync.mockImplementation((_file: any, args: any) => {
       const argv: string[] = args;
