@@ -5,6 +5,7 @@ import * as path from "path";
 import * as k8s from "@kubernetes/client-node";
 
 import { ResourceTracker, PortForwardTracker, WatchTracker } from "../types.js";
+import { setDefaultKubeContext } from "./kube-context.js";
 
 export class KubernetesManager {
   private resources: ResourceTracker[] = [];
@@ -19,6 +20,8 @@ export class KubernetesManager {
 
   constructor() {
     this.kc = new k8s.KubeConfig();
+    let inCluster = false;
+    setDefaultKubeContext(undefined);
 
     if (this.hasEnvKubeconfigYaml()) {
       // Priority 1: Full kubeconfig as YAML string
@@ -63,6 +66,7 @@ export class KubernetesManager {
     } else if (this.isRunningInCluster()) {
       // Priority 4: Check if running in cluster
       this.kc.loadFromCluster();
+      inCluster = true;
     } else if (this.hasEnvKubeconfigPath()) {
       // Priority 5: Custom kubeconfig file path using KUBECONFIG_PATH
       try {
@@ -89,6 +93,11 @@ export class KubernetesManager {
     if (process.env.K8S_CONTEXT) {
       try {
         this.setCurrentContext(process.env.K8S_CONTEXT);
+        if (!inCluster) {
+          // kubectl and helm read the kubeconfig files themselves, so pass
+          // the context to them as a flag (see withDefaultKubeContext).
+          setDefaultKubeContext(process.env.K8S_CONTEXT);
+        }
       } catch (error) {
         console.warn(
           `Warning: Could not set context to ${process.env.K8S_CONTEXT}: ${
