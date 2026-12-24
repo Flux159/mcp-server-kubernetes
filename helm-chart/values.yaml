@@ -184,7 +184,11 @@ kubeconfig:
 
 # Security configuration
 security:
-  # Tool filtering
+  # Tool filtering. allowOnlyReadonly and allowOnlyNonDestructive also narrow
+  # the ClusterRole (see the rbacRules helper), so the ServiceAccount token
+  # cannot do more than the enabled tools: read-only keeps only get/list/watch
+  # and drops pods/exec, pods/attach and pods/portforward; non-destructive
+  # drops delete/deletecollection and pods/exec and pods/attach.
   allowOnlyNonDestructive: false
   # When enabled, these destructive tools are DISABLED:
   # kubectl_delete, uninstall_helm_chart, cleanup, kubectl_generic
