@@ -6,6 +6,20 @@ import http from "http";
 import { pingSchema } from "../src/tools/ping.js";
 import { findAvailablePort } from "./port-helper.js";
 
+/** One Server per request, as startStreamableHTTPServer expects. */
+function pingServerFactory(name: string): () => Server {
+  return () => {
+    const server = new Server(
+      { name, version: "1.0.0" },
+      { capabilities: { tools: {} } }
+    );
+    server.setRequestHandler(ListToolsRequestSchema, async () => {
+      return { tools: [pingSchema] };
+    });
+    return server;
+  };
+}
+
 /** Send a POST /mcp request with a custom Host header via http.request (fetch doesn't allow Host override). */
 function mcpPost(
   port: number,
@@ -87,14 +101,7 @@ describe("DNS Rebinding Protection - enabled by default", () => {
     process.env.HOST = "127.0.0.1";
     // Do NOT set DNS_REBINDING_PROTECTION — should default to enabled
 
-    const server = new Server(
-      { name: "test-dns-default", version: "1.0.0" },
-      { capabilities: { tools: {} } }
-    );
-    server.setRequestHandler(ListToolsRequestSchema, async () => {
-      return { tools: [pingSchema] };
-    });
-    httpServer = startStreamableHTTPServer(server);
+    httpServer = startStreamableHTTPServer(pingServerFactory("test-dns-default"));
     await waitForListening(httpServer);
   });
 
@@ -129,14 +136,7 @@ describe("DNS Rebinding Protection - explicit opt-out", () => {
     process.env.HOST = "127.0.0.1";
     process.env.DNS_REBINDING_PROTECTION = "false";
 
-    const server = new Server(
-      { name: "test-dns-disabled", version: "1.0.0" },
-      { capabilities: { tools: {} } }
-    );
-    server.setRequestHandler(ListToolsRequestSchema, async () => {
-      return { tools: [pingSchema] };
-    });
-    httpServer = startStreamableHTTPServer(server);
+    httpServer = startStreamableHTTPServer(pingServerFactory("test-dns-disabled"));
     await waitForListening(httpServer);
   });
 
@@ -179,14 +179,7 @@ describe("DNS Rebinding Protection - warning on 0.0.0.0 without protection", () 
 
     let hs: http.Server | undefined;
     try {
-      const server = new Server(
-        { name: "test-dns-warn", version: "1.0.0" },
-        { capabilities: { tools: {} } }
-      );
-      server.setRequestHandler(ListToolsRequestSchema, async () => {
-        return { tools: [pingSchema] };
-      });
-      hs = startStreamableHTTPServer(server);
+      hs = startStreamableHTTPServer(pingServerFactory("test-dns-warn"));
       await waitForListening(hs);
 
       const hasDnsWarning = warnings.some(
@@ -220,14 +213,7 @@ describe("DNS Rebinding Protection - HOST bound to all interfaces", () => {
     process.env.HOST = "0.0.0.0";
     // Protection left at its default (enabled)
 
-    const server = new Server(
-      { name: "test-dns-all-interfaces", version: "1.0.0" },
-      { capabilities: { tools: {} } }
-    );
-    server.setRequestHandler(ListToolsRequestSchema, async () => {
-      return { tools: [pingSchema] };
-    });
-    httpServer = startStreamableHTTPServer(server);
+    httpServer = startStreamableHTTPServer(pingServerFactory("test-dns-all-interfaces"));
     await waitForListening(httpServer);
   });
 
@@ -278,14 +264,7 @@ describe("DNS Rebinding Protection - all-interfaces bind advises the escape hatc
 
     let hs: http.Server | undefined;
     try {
-      const server = new Server(
-        { name: "test-dns-hint", version: "1.0.0" },
-        { capabilities: { tools: {} } }
-      );
-      server.setRequestHandler(ListToolsRequestSchema, async () => {
-        return { tools: [pingSchema] };
-      });
-      hs = startStreamableHTTPServer(server);
+      hs = startStreamableHTTPServer(pingServerFactory("test-dns-hint"));
       await waitForListening(hs);
 
       expect(

@@ -1,7 +1,10 @@
 import { expect, test, describe, beforeAll, afterAll } from "vitest";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { startStreamableHTTPServer } from "../src/utils/streamable-http.js";
-import { ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import {
+  CallToolRequestSchema,
+  ListToolsRequestSchema,
+} from "@modelcontextprotocol/sdk/types.js";
 import http from "http";
 import { pingSchema } from "../src/tools/ping.js";
 import { findAvailablePort } from "./port-helper.js";
@@ -17,7 +20,6 @@ function isListToolsResponse(data: any): boolean {
 }
 
 describe("Streamable HTTP Server", () => {
-  let server: Server;
   let httpServer: http.Server;
   let port: number;
   let url: string;
@@ -26,19 +28,27 @@ describe("Streamable HTTP Server", () => {
     port = await findAvailablePort(3001);
     url = `http://localhost:${port}/mcp`;
 
-    // Create a server and register a handler for list_tools
-    server = new Server(
-      { name: "test-stream-server", version: "1.0.0" },
-      { capabilities: { tools: {} } } // Enable the tools capability
-    );
-    server.setRequestHandler(ListToolsRequestSchema, async () => {
-      return {
-        tools: [pingSchema], // Return a simple tool schema
-      };
-    });
+    // The transport asks for a new server for every request; each one has a
+    // handler for list_tools and a deliberately slow tools/call.
+    const createServer = () => {
+      const server = new Server(
+        { name: "test-stream-server", version: "1.0.0" },
+        { capabilities: { tools: {} } } // Enable the tools capability
+      );
+      server.setRequestHandler(ListToolsRequestSchema, async () => {
+        return {
+          tools: [pingSchema], // Return a simple tool schema
+        };
+      });
+      server.setRequestHandler(CallToolRequestSchema, async () => {
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        return { content: [{ type: "text", text: "pong" }] };
+      });
+      return server;
+    };
 
     process.env.PORT = port.toString();
-    httpServer = startStreamableHTTPServer(server);
+    httpServer = startStreamableHTTPServer(createServer);
   });
 
   afterAll(async () => {
@@ -103,6 +113,49 @@ describe("Streamable HTTP Server", () => {
     } catch (error) {
       console.error("Error during POST request:", error);
       throw error;
+    }
+  });
+
+  test("should answer requests that arrive while another is in flight", async () => {
+    // The slow tools/call is still running when the tools/list requests
+    // arrive; every request must get its own 200 response.
+    const requests = [
+      {
+        jsonrpc: "2.0",
+        method: "tools/call",
+        params: { name: "ping", arguments: {} },
+        id: 10,
+      },
+      ...[11, 12, 13, 14].map((id) => ({
+        jsonrpc: "2.0",
+        method: "tools/list",
+        params: {},
+        id,
+      })),
+    ];
+    const responses = await Promise.all(
+      requests.map((body) =>
+        fetch(url, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            accept: "application/json, text/event-stream",
+          },
+          body: JSON.stringify(body),
+        })
+      )
+    );
+    const bodies = await Promise.all(responses.map((r) => r.text()));
+
+    expect(responses.map((r) => r.status)).toEqual(requests.map(() => 200));
+    const messages = bodies.map((text) => {
+      const line = text.split("\n").find((l) => l.startsWith("data:"));
+      return JSON.parse(line!.replace(/^data: /, ""));
+    });
+    expect(messages.map((m) => m.id)).toEqual(requests.map((r) => r.id));
+    expect(messages[0].result.content[0].text).toBe("pong");
+    for (const m of messages.slice(1)) {
+      expect(isListToolsResponse(m)).toBe(true);
     }
   });
 });

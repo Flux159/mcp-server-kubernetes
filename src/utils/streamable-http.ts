@@ -8,7 +8,9 @@ import {
   isAllInterfacesHost,
 } from "./allowed-hosts.js";
 
-export function startStreamableHTTPServer(server: Server): http.Server {
+export function startStreamableHTTPServer(
+  createServer: () => Server
+): http.Server {
   const app = express();
   app.use(express.json());
 
@@ -61,6 +63,7 @@ export function startStreamableHTTPServer(server: Server): http.Server {
     // when multiple clients connect concurrently.
 
     try {
+      const server = createServer();
       const transport: StreamableHTTPServerTransport =
         new StreamableHTTPServerTransport({
           sessionIdGenerator: undefined,
@@ -68,11 +71,8 @@ export function startStreamableHTTPServer(server: Server): http.Server {
           allowedHosts,
         });
       res.on("close", () => {
+        // Closing the transport also releases this request's Server.
         transport.close();
-        // Note: server.close() should NOT be called here as server is shared
-        // across all requests. Calling it would close the global MCP Server
-        // instance and cause the Node.js process to exit. Only the transport
-        // instance needs to be closed when the HTTP connection ends.
       });
       await server.connect(transport);
       await transport.handleRequest(req, res, req.body);
