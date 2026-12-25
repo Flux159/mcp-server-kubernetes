@@ -1,4 +1,4 @@
-import { spawn } from "child_process";
+import { ChildProcess, spawn } from "child_process";
 import { z } from "zod";
 import { McpError } from "@modelcontextprotocol/sdk/types.js";
 import { KubernetesManager } from "../utils/kubernetes-manager.js";
@@ -7,6 +7,17 @@ import {
   assertSafeArgv,
   kubectlSafeEnv,
 } from "../security/kubectl-flags.js";
+
+// kubectl port-forward runs until it is killed, and a process that exits does
+// not take its children with it. Kill the ones still running when the server
+// exits, so a forward and its local port do not outlive the MCP session that
+// started it.
+const runningPortForwards = new Set<ChildProcess>();
+process.on("exit", () => {
+  for (const child of runningPortForwards) {
+    child.kill();
+  }
+});
 
 // Use spawn instead of exec because port-forward is a long-running process
 async function executePortForward(
@@ -21,6 +32,9 @@ async function executePortForward(
     const process = spawn("kubectl", args, {
       env: kubectlSafeEnv(),
     });
+
+    runningPortForwards.add(process);
+    process.on("close", () => runningPortForwards.delete(process));
 
     let output = "";
     let errorOutput = "";
