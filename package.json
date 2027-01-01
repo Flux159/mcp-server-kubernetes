@@ -57,6 +57,7 @@
     "@types/node": "22.9.3",
     "shx": "0.3.4",
     "typescript": "5.6.2",
-    "vitest": "3.2.6"
+    "vitest": "3.2.6",
+    "vitest-mcp-conformance": "^0.1.1"
   }
 }
