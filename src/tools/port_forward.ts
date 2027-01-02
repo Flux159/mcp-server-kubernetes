@@ -7,6 +7,7 @@ import {
   assertSafeArgv,
   kubectlSafeEnv,
 } from "../security/kubectl-flags.js";
+import { withDefaultKubeContext } from "../utils/kube-context.js";
 
 // Use spawn instead of exec because port-forward is a long-running process
 async function executePortForward(
@@ -18,7 +19,7 @@ async function executePortForward(
   // smuggle credential/target-redirecting flags such as --server.
   assertSafeArgv(args);
   return new Promise((resolve, reject) => {
-    const process = spawn("kubectl", args, {
+    const process = spawn("kubectl", withDefaultKubeContext("kubectl", args), {
       env: kubectlSafeEnv(),
     });
 

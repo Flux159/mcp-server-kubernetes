@@ -2,6 +2,10 @@ import { KubernetesManager } from "../types.js";
 import { execFileSyncSafe } from "../security/kubectl-flags.js";
 import { McpError, ErrorCode } from "@modelcontextprotocol/sdk/types.js";
 import { getSpawnMaxBuffer } from "../config/max-buffer.js";
+import {
+  getDefaultKubeContext,
+  setDefaultKubeContext,
+} from "../utils/kube-context.js";
 
 export const kubectlContextSchema = {
   name: "kubectl_context",
@@ -116,9 +120,13 @@ export async function kubectlContext(
             if (line.trim() === "") continue; // Skip empty lines
 
             // Extract fields based on column positions
-            const isCurrent =
-              line.substring(currentPos, namePos).trim() === "*";
             const name = line.substring(namePos, clusterPos).trim();
+            // With K8S_CONTEXT, kubectl and helm get the context as a flag,
+            // so the kubeconfig's current-context is not the one in use.
+            const pinnedContext = getDefaultKubeContext();
+            const isCurrent = pinnedContext
+              ? name === pinnedContext
+              : line.substring(currentPos, namePos).trim() === "*";
             const cluster = line.substring(clusterPos, authInfoPos).trim();
             const authInfo =
               namespacePos > 0
@@ -162,11 +170,13 @@ export async function kubectlContext(
 
         // Execute the command
         try {
-          const currentContext = execFileSyncSafe(command, getArgs, {
-            encoding: "utf8",
-            maxBuffer: getSpawnMaxBuffer(),
-            env: { ...process.env, KUBECONFIG: process.env.KUBECONFIG },
-          }).trim();
+          const currentContext =
+            getDefaultKubeContext() ??
+            execFileSyncSafe(command, getArgs, {
+              encoding: "utf8",
+              maxBuffer: getSpawnMaxBuffer(),
+              env: { ...process.env, KUBECONFIG: process.env.KUBECONFIG },
+            }).trim();
 
           if (detailed) {
             // For detailed context info, we need to use get-contexts and filter
@@ -321,6 +331,14 @@ export async function kubectlContext(
             maxBuffer: getSpawnMaxBuffer(),
             env: { ...process.env, KUBECONFIG: process.env.KUBECONFIG },
           });
+
+          // With K8S_CONTEXT, kubectl and helm get the context as a flag and
+          // the in-process client keeps its own context. Move both to the new
+          // context, so every tool acts on the same cluster.
+          if (getDefaultKubeContext()) {
+            setDefaultKubeContext(contextName);
+            k8sManager.setCurrentContext(contextName);
+          }
 
           // For tests to pass, we need to return the original name format that was passed in
           return {
