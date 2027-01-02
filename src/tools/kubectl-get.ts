@@ -368,6 +368,13 @@ function getPodStatus(pod: any): string {
   return reason;
 }
 
+const REPLICATED_KINDS = [
+  "Deployment",
+  "ReplicaSet",
+  "StatefulSet",
+  "ReplicationController",
+];
+
 // Extract status from various resource types
 function getResourceStatus(resource: any, resourceType?: string): string {
   if (!resource) return "Unknown";
@@ -385,11 +392,21 @@ function getResourceStatus(resource: any, resourceType?: string): string {
     return getPodStatus(resource);
   }
 
-  // Deployment, ReplicaSet, StatefulSet status
-  if (resource.status?.readyReplicas !== undefined) {
-    const ready = resource.status.readyReplicas || 0;
-    const total = resource.status.replicas || 0;
+  // Deployment, ReplicaSet, StatefulSet status. The API server leaves
+  // readyReplicas out when it is 0, so the kind has to decide here.
+  if (
+    REPLICATED_KINDS.includes(resource.kind) ||
+    resource.status?.readyReplicas !== undefined
+  ) {
+    const ready = resource.status?.readyReplicas || 0;
+    const total = resource.spec?.replicas ?? resource.status?.replicas ?? 0;
     return `${ready}/${total} ready`;
+  }
+
+  // DaemonSet status
+  if (resource.status?.desiredNumberScheduled !== undefined) {
+    const ready = resource.status.numberReady || 0;
+    return `${ready}/${resource.status.desiredNumberScheduled} ready`;
   }
 
   // Service status
