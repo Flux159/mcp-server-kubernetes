@@ -1,3 +1,4 @@
+import { runMcpConformance } from "vitest-mcp-conformance";
 import { expect, test, describe, beforeAll, afterAll } from "vitest";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { startStreamableHTTPServer } from "../src/utils/streamable-http.js";
@@ -104,5 +105,31 @@ describe("Streamable HTTP Server", () => {
       console.error("Error during POST request:", error);
       throw error;
     }
+  });
+
+  test("passes MCP 2025-11-25 Streamable-HTTP wire conformance and RFC 9110 405/version guards", async () => {
+    const report = await runMcpConformance(
+      { kind: "http", url },
+      { revisions: ["2025-11-25"] }
+    );
+    expect(report.passed).toBe(true);
+
+    for (const method of ["GET", "DELETE"] as const) {
+      const resp = await fetch(url, { method });
+      expect(resp.status).toBe(405);
+      expect(resp.headers.get("allow")).toBe("POST");
+      expect(resp.headers.get("content-type")).toContain("application/json");
+    }
+
+    const badVer = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+        "MCP-Protocol-Version": "1999-01-01",
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 99, method: "ping" }),
+    });
+    expect(badVer.status).toBe(400);
   });
 });

@@ -55,7 +55,33 @@ export function startStreamableHTTPServer(server: Server): http.Server {
     );
   }
 
+  const SUPPORTED_MCP_PROTOCOL_VERSIONS = new Set([
+    "2025-11-25",
+    "2025-06-18",
+    "2025-03-26",
+    "2024-11-05",
+  ]);
+
   app.post("/mcp", authMiddleware, async (req: express.Request, res: express.Response) => {
+    const protocolHeader = req.headers["mcp-protocol-version"];
+    const protocolVersion = Array.isArray(protocolHeader)
+      ? protocolHeader[0]
+      : protocolHeader;
+    if (
+      typeof protocolVersion === "string" &&
+      protocolVersion.trim().length > 0 &&
+      !SUPPORTED_MCP_PROTOCOL_VERSIONS.has(protocolVersion.trim())
+    ) {
+      res.status(400).json({
+        jsonrpc: "2.0",
+        error: {
+          code: -32600,
+          message: `Unsupported MCP-Protocol-Version: ${protocolVersion}`,
+        },
+        id: req.body && typeof req.body === "object" && "id" in req.body ? req.body.id ?? null : null,
+      });
+      return;
+    }
     // In stateless mode, create a new instance of transport and server for each request
     // to ensure complete isolation. A single instance would cause request ID collisions
     // when multiple clients connect concurrently.
@@ -94,7 +120,7 @@ export function startStreamableHTTPServer(server: Server): http.Server {
   // SSE notifications not supported in stateless mode
   app.get("/mcp", authMiddleware, async (req: express.Request, res: express.Response) => {
     console.log("Received GET MCP request");
-    res.writeHead(405).end(
+    res.writeHead(405, { Allow: "POST", "Content-Type": "application/json" }).end(
       JSON.stringify({
         jsonrpc: "2.0",
         error: {
@@ -109,7 +135,7 @@ export function startStreamableHTTPServer(server: Server): http.Server {
   // Session termination not needed in stateless mode
   app.delete("/mcp", authMiddleware, async (req: express.Request, res: express.Response) => {
     console.log("Received DELETE MCP request");
-    res.writeHead(405).end(
+    res.writeHead(405, { Allow: "POST", "Content-Type": "application/json" }).end(
       JSON.stringify({
         jsonrpc: "2.0",
         error: {
