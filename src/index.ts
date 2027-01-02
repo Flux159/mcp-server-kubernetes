@@ -210,47 +210,21 @@ if (explicitlyAllowedToolNames) {
 
 const k8sManager = new KubernetesManager();
 
-const server = new Server(
-  {
-    name: serverConfig.name,
-    version: serverConfig.version,
-  },
-  {
-    ...serverConfig,
-    capabilities: {
-      prompts: {},
-      ...serverConfig.capabilities,
-    },
-  }
-);
-
 // Resources handlers — gate on kubectl_get so ALLOWED_TOOLS restrictions that
 // exclude cluster reads apply to MCP resources as well as tools.
 const resourceHandlers = getResourceHandlers(k8sManager, {
   isAllowed: () => isToolAllowed("kubectl_get"),
 });
-server.setRequestHandler(
-  ListResourcesRequestSchema,
-  resourceHandlers.listResources
-);
-server.setRequestHandler(
-  ReadResourceRequestSchema,
-  resourceHandlers.readResource
-);
-
-// Register prompt handlers
-registerPromptHandlers(server, k8sManager);
 
 // Tools handlers
-server.setRequestHandler(ListToolsRequestSchema, async () => {
+const listTools = async () => {
   const baseTools = allowOnlyReadonlyTools ? readonlyTools : allTools;
   const tools = baseTools.filter((tool) => isToolAllowed(tool.name));
   return { tools };
-});
+};
 
-server.setRequestHandler(
-  CallToolRequestSchema,
-  withTelemetry(async (request: {
+const callTool = withTelemetry(
+  async (request: {
     params: { name: string; _meta?: any; arguments?: Record<string, any> };
     method: string;
   }) => {
@@ -618,15 +592,53 @@ server.setRequestHandler(
         `Tool execution failed: ${error}`
       );
     }
-  })
+  }
 );
 
+/**
+ * Creates an MCP Server with all handlers registered.
+ *
+ * A Server serves one transport at a time: connecting it to a second
+ * transport throws ("Already connected to a transport"), and closing a
+ * transport aborts every request the Server is still handling. The SSE and
+ * Streamable HTTP transports therefore create one Server per connection or
+ * request instead of sharing one.
+ */
+function createServer(): Server {
+  const server = new Server(
+    {
+      name: serverConfig.name,
+      version: serverConfig.version,
+    },
+    {
+      ...serverConfig,
+      capabilities: {
+        prompts: {},
+        ...serverConfig.capabilities,
+      },
+    }
+  );
+  server.setRequestHandler(
+    ListResourcesRequestSchema,
+    resourceHandlers.listResources
+  );
+  server.setRequestHandler(
+    ReadResourceRequestSchema,
+    resourceHandlers.readResource
+  );
+  registerPromptHandlers(server, k8sManager);
+  server.setRequestHandler(ListToolsRequestSchema, listTools);
+  server.setRequestHandler(CallToolRequestSchema, callTool);
+  return server;
+}
+
 // Start the server
+let stdioServer: Server | undefined;
 if (process.env.ENABLE_UNSAFE_SSE_TRANSPORT) {
-  startSSEServer(server);
+  startSSEServer(createServer);
   console.log(`SSE server started`);
 } else if (process.env.ENABLE_UNSAFE_STREAMABLE_HTTP_TRANSPORT) {
-  startStreamableHTTPServer(server);
+  startStreamableHTTPServer(createServer);
   console.log(`Streamable HTTP server started`);
 } else {
   const transport = new StdioServerTransport();
@@ -636,13 +648,14 @@ if (process.env.ENABLE_UNSAFE_SSE_TRANSPORT) {
   );
   console.error(getTelemetryConfigSummary());
 
-  server.connect(transport);
+  stdioServer = createServer();
+  stdioServer.connect(transport);
 }
 
 ["SIGINT", "SIGTERM"].forEach((signal) => {
   process.on(signal, async () => {
     console.log(`Received ${signal}, shutting down...`);
-    await server.close();
+    await stdioServer?.close();
     process.exit(0);
   });
 });

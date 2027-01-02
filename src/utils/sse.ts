@@ -1,13 +1,14 @@
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import express from "express";
 import { SSEServerTransport } from "@modelcontextprotocol/sdk/server/sse.js";
+import http from "http";
 import { createAuthMiddleware, isAuthEnabled } from "./auth.js";
 import {
   buildDefaultAllowedHosts,
   isAllInterfacesHost,
 } from "./allowed-hosts.js";
 
-export function startSSEServer(server: Server) {
+export function startSSEServer(createServer: () => Server): http.Server {
   const app = express();
 
   // Create auth middleware - when MCP_AUTH_TOKEN is set, requires X-MCP-AUTH header
@@ -63,7 +64,12 @@ export function startSSEServer(server: Server) {
       allowedHosts,
     });
     transports.push(transport);
-    await server.connect(transport);
+    res.on("close", () => {
+      transports = transports.filter((t) => t !== transport);
+    });
+    // Each SSE connection gets its own Server: one Server cannot serve two
+    // connections at once.
+    await createServer().connect(transport);
   });
 
   app.post("/messages", authMiddleware, (req, res) => {
@@ -107,7 +113,7 @@ export function startSSEServer(server: Server) {
   // localhost URL that actually works rather than 'http://0.0.0.0:<port>'.
   const advertisedHost = isAllInterfacesHost(host) ? "localhost" : host;
 
-  app.listen(port, host, () => {
+  const httpServer = app.listen(port, host, () => {
     console.log(
       `mcp-kubernetes-server is listening on port ${port}\nUse the following url to connect to the server:\nhttp://${advertisedHost}:${port}/sse`
     );
@@ -117,4 +123,5 @@ export function startSSEServer(server: Server) {
       );
     }
   });
+  return httpServer;
 }
