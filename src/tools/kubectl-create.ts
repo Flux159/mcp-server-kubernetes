@@ -321,6 +321,7 @@ export async function kubectlCreate(
 
     const command = "kubectl";
     const args = ["create"];
+    let jobCommand: string[] = [];
     const tempFiles: string[] = [];
 
     // Write client-provided content to a private temp file and return its
@@ -499,9 +500,10 @@ export async function kubectlCreate(
 
           args.push("job", input.name!, `--image=${input.image}`);
 
-          // Add command if specified
+          // kubectl reads everything after "--" as the command, so it is
+          // added after the last flag below
           if (input.command && input.command.length > 0) {
-            args.push("--", ...input.command);
+            jobCommand = input.command;
           }
           break;
 
@@ -548,6 +550,10 @@ export async function kubectlCreate(
     // Add context if provided
     if (context) {
       args.push("--context", context);
+    }
+
+    if (jobCommand.length > 0) {
+      args.push("--", ...jobCommand);
     }
 
     // Remove any temp files created for inline content.
