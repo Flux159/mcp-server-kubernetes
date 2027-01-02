@@ -292,3 +292,66 @@ Format: key1=value1,key2=value2
 {{- end -}}
 {{- join "," $attrs -}}
 {{- end -}}
+{{/*
+RBAC rules that match the tools the server exposes. The tool switches only
+hide tools in the server, so without this the ServiceAccount would keep every
+permission in rbac.rules, and a stolen token or a confused agent could still
+use them.
+
+- allowOnlyReadonly: keep only get, list and watch (a "*" verb becomes those
+  three), and drop pods/exec, pods/attach and pods/portforward, since "get" on
+  them is enough for a websocket exec or port-forward on many clusters.
+- allowOnlyNonDestructive: drop delete and deletecollection (a "*" verb
+  becomes the other common verbs), and drop pods/exec and pods/attach, since
+  exec_in_pod is one of the destructive tools.
+
+A rule left with no verbs or no resources is dropped. Rules without
+resources (nonResourceURLs) are filtered by verb only.
+*/}}
+{{- define "mcp-server-kubernetes.rbacRules" -}}
+{{- $readonly := .security.allowOnlyReadonly -}}
+{{- $nonDestructive := .security.allowOnlyNonDestructive -}}
+{{- $readVerbs := list "get" "list" "watch" -}}
+{{- $deleteVerbs := list "delete" "deletecollection" -}}
+{{- $execResources := list "pods/exec" "pods/attach" -}}
+{{- $out := list -}}
+{{- range .rules -}}
+  {{- $rule := deepCopy . -}}
+  {{- $verbs := list -}}
+  {{- range .verbs -}}
+    {{- if $readonly -}}
+      {{- if eq . "*" -}}
+        {{- $verbs = concat $verbs $readVerbs -}}
+      {{- else if has . $readVerbs -}}
+        {{- $verbs = append $verbs . -}}
+      {{- end -}}
+    {{- else if $nonDestructive -}}
+      {{- if eq . "*" -}}
+        {{- $verbs = concat $verbs (list "get" "list" "watch" "create" "update" "patch") -}}
+      {{- else if not (has . $deleteVerbs) -}}
+        {{- $verbs = append $verbs . -}}
+      {{- end -}}
+    {{- else -}}
+      {{- $verbs = append $verbs . -}}
+    {{- end -}}
+  {{- end -}}
+  {{- $_ := set $rule "verbs" (uniq $verbs) -}}
+  {{- $keep := gt (len $verbs) 0 -}}
+  {{- if hasKey . "resources" -}}
+    {{- $resources := list -}}
+    {{- range .resources -}}
+      {{- if and (or $readonly $nonDestructive) (has . $execResources) -}}
+      {{- else if and $readonly (eq . "pods/portforward") -}}
+      {{- else -}}
+        {{- $resources = append $resources . -}}
+      {{- end -}}
+    {{- end -}}
+    {{- $_ := set $rule "resources" $resources -}}
+    {{- $keep = and $keep (gt (len $resources) 0) -}}
+  {{- end -}}
+  {{- if $keep -}}
+    {{- $out = append $out $rule -}}
+  {{- end -}}
+{{- end -}}
+{{- toYaml $out -}}
+{{- end -}}
