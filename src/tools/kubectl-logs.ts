@@ -208,7 +208,8 @@ export async function kubectlLogs(
               input
             );
             const jobLog = JSON.parse(result.content[0].text);
-            allJobLogs[job] = jobLog.logs;
+            // Without pods, or when listing them fails, there is no `logs` key.
+            allJobLogs[job] = jobLog.logs ?? jobLog;
           }
 
           return {
